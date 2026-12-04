@@ -1,0 +1,3 @@
+ALTER TABLE products
+    ADD COLUMN stock_quantity INTEGER NOT NULL DEFAULT 50,
+    ADD COLUMN min_stock_threshold INTEGER NOT NULL DEFAULT 5;

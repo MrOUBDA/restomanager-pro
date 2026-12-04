@@ -20,6 +20,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -35,7 +36,7 @@ class OrderServiceTest {
     private OrderService orderService;
 
     @Test
-    void createOrder_shouldSnapshotPricesAndComputeMixedVatTotals() {
+    void createOrder_shouldSnapshotPricesComputeMixedVatAndDeductStock() {
         UUID tableId = UUID.randomUUID();
         UUID foodId = UUID.randomUUID();
         UUID drinkId = UUID.randomUUID();
@@ -44,8 +45,8 @@ class OrderServiceTest {
                 new RemoteTable(tableId, 4, 6, "Salle principale", true)
         ));
         when(restaurantClient.fetchAllProducts()).thenReturn(List.of(
-                new RemoteProduct(foodId, "Carbonnade", new BigDecimal("20.00"), new BigDecimal("12.00"), true),
-                new RemoteProduct(drinkId, "Bière", new BigDecimal("4.00"), new BigDecimal("21.00"), true)
+                new RemoteProduct(foodId, "Carbonnade", new BigDecimal("20.00"), new BigDecimal("12.00"), true, 20, 5),
+                new RemoteProduct(drinkId, "Bière", new BigDecimal("4.00"), new BigDecimal("21.00"), true, 30, 6)
         ));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> {
             Order o = inv.getArgument(0);
@@ -66,11 +67,12 @@ class OrderServiceTest {
 
         OrderResponse res = orderService.createOrder(req);
 
-        // HTVA: 20.00 + (2 * 4.00) = 28.00
-        // TTC avant remise: 22.40 + (2 * 4.84 = 9.68) = 32.08 -> après remise 2.00 = 30.08
         assertThat(res.tableNumber()).isEqualTo(4);
         assertThat(res.totalExclVat()).isEqualByComparingTo("28.00");
         assertThat(res.totalInclVat()).isEqualByComparingTo("30.08");
         assertThat(res.items()).hasSize(2);
+
+        verify(restaurantClient).adjustProductStock(foodId, -1);
+        verify(restaurantClient).adjustProductStock(drinkId, -2);
     }
 }

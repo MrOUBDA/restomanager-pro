@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
+interface UserAccount {
+  id: string;
+  email: string;
+  fullName: string;
+  role: 'ADMIN' | 'WAITER' | 'KITCHEN';
+  createdAt: string;
+}
+
 interface AuthSession {
   token: string;
   email: string;
@@ -22,6 +30,9 @@ interface Product {
   vatRate: number;
   priceInclVat: number;
   isAvailable: boolean;
+  stockQuantity: number;
+  minStockThreshold: number;
+  lowStock: boolean;
   categoryId: string;
   categoryName: string;
 }
@@ -88,6 +99,7 @@ interface SalesReport {
 }
 
 const AUTH_API = 'http://localhost:8081/api/auth';
+const USERS_API = 'http://localhost:8081/api/users';
 const MENU_API = 'http://localhost:8081/api/menu';
 const ROOM_API = 'http://localhost:8081/api/room';
 const ORDER_API = 'http://localhost:8082/api/orders';
@@ -102,7 +114,7 @@ export default function App() {
   const [loginPassword, setLoginPassword] = useState('password123');
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'orders' | 'room' | 'menu' | 'sales-stats' | 'reports'>('orders');
+  const [activeTab, setActiveTab] = useState<'orders' | 'room' | 'menu' | 'stock' | 'accounts' | 'sales-stats' | 'reports'>('orders');
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -117,6 +129,16 @@ export default function App() {
   const [priceExclVat, setPriceExclVat] = useState('');
   const [vatRate, setVatRate] = useState('12.00');
   const [categoryId, setCategoryId] = useState('');
+  const [initialStockQty, setInitialStockQty] = useState('30');
+  const [initialMinThreshold, setInitialMinThreshold] = useState('5');
+  const [adminMenuOpen, setAdminMenuOpen] = useState(false);
+  const [users, setUsers] = useState<UserAccount[]>([]);
+  const [newUserFullName, setNewUserFullName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [newUserRole, setNewUserRole] = useState<'ADMIN' | 'WAITER' | 'KITCHEN'>('WAITER');
+  const [passwordDrafts, setPasswordDrafts] = useState<Record<string, string>>({});
+  const [stockEdits, setStockEdits] = useState<Record<string, { stock: string; threshold: string }>>({});
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -187,7 +209,18 @@ export default function App() {
       if (catRes.ok && prodRes.ok) {
         const catData: Category[] = await catRes.json();
         setCategories(catData);
-        setProducts(await prodRes.json());
+        const prodData: Product[] = await prodRes.json();
+        setProducts(prodData);
+        setStockEdits((prev) => {
+          const next = { ...prev };
+          prodData.forEach((p) => {
+            next[p.id] = {
+              stock: String(p.stockQuantity ?? 0),
+              threshold: String(p.minStockThreshold ?? 5),
+            };
+          });
+          return next;
+        });
         if (catData.length > 0 && !categoryId) setCategoryId(catData[0].id);
       }
       if (tabRes.ok && resRes.ok) {
@@ -205,6 +238,12 @@ export default function App() {
       if (ordRes.ok) setOrders(await ordRes.json());
 
       if (session.role === 'ADMIN') {
+        fetch(USERS_API, { headers: authHeaders() })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data) setUsers(data);
+          })
+          .catch(() => {});
         const repRes = await fetch(`${REPORT_API}/summary`, { headers: authHeaders() });
         if (repRes.ok) setReport(await repRes.json());
       }
@@ -291,6 +330,143 @@ export default function App() {
       </div>
     );
   }
+
+  const handleAddProductWithStock = async (e: FormEvent) => {
+    e.preventDefault();
+    const res = await fetch(`${MENU_API}/products`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({
+        name,
+        description,
+        priceExclVat: parseFloat(priceExclVat),
+        vatRate: parseFloat(vatRate),
+        categoryId,
+        stockQuantity: Math.max(0, parseInt(initialStockQty, 10) || 0),
+        minStockThreshold: Math.max(0, parseInt(initialMinThreshold, 10) || 0),
+      }),
+    });
+    if (res.ok) {
+      setName('');
+      setDescription('');
+      setPriceExclVat('');
+      setInitialStockQty('30');
+      setInitialMinThreshold('5');
+      fetchAllData();
+    } else {
+      setFeedbackError('Action réservée au rôle ADMIN.');
+    }
+  };
+
+  const handleCreateUserAccount = async (e: FormEvent) => {
+    e.preventDefault();
+    setFeedbackError(null);
+    const res = await fetch(USERS_API, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({
+        fullName: newUserFullName,
+        email: newUserEmail,
+        password: newUserPassword,
+        role: newUserRole,
+      }),
+    });
+    if (res.ok) {
+      const created: UserAccount = await res.json();
+      setUsers((prev) => [...prev, created]);
+      setNewUserFullName('');
+      setNewUserEmail('');
+      setNewUserPassword('');
+      setNewUserRole('WAITER');
+    } else {
+      const err = await res.json().catch(() => null);
+      setFeedbackError(err?.message || err?.error || 'Impossible de créer le compte (email déjà utilisé ou données invalides).');
+    }
+  };
+
+  const handleUpdateUserRole = async (userId: string, role: 'ADMIN' | 'WAITER' | 'KITCHEN') => {
+    setFeedbackError(null);
+    const res = await fetch(`${USERS_API}/${userId}/role`, {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({ role }),
+    });
+    if (res.ok) {
+      const updated: UserAccount = await res.json();
+      setUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
+    } else {
+      const err = await res.json().catch(() => null);
+      setFeedbackError(err?.message || 'Impossible de modifier les droits de ce compte.');
+    }
+  };
+
+  const handleResetUserPassword = async (userId: string) => {
+    const newPassword = (passwordDrafts[userId] || '').trim();
+    if (newPassword.length < 6) {
+      setFeedbackError('Le nouveau mot de passe doit contenir au moins 6 caractères.');
+      return;
+    }
+    setFeedbackError(null);
+    const res = await fetch(`${USERS_API}/${userId}/password`, {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({ newPassword }),
+    });
+    if (res.ok) {
+      setPasswordDrafts((prev) => ({ ...prev, [userId]: '' }));
+    } else {
+      setFeedbackError('Impossible de réinitialiser le mot de passe.');
+    }
+  };
+
+  const handleDeleteUserAccount = async (user: UserAccount) => {
+    setFeedbackError(null);
+    const res = await fetch(`${USERS_API}/${user.id}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    if (res.ok) {
+      setUsers((prev) => prev.filter((u) => u.id !== user.id));
+    } else {
+      const err = await res.json().catch(() => null);
+      setFeedbackError(err?.message || 'Suppression refusée.');
+    }
+  };
+
+  const handleSaveProductStock = async (productId: string, overrideStock?: number) => {
+    setFeedbackError(null);
+    const current = stockEdits[productId];
+    const targetProduct = products.find((p) => p.id === productId);
+    const baseStock = current ? parseInt(current.stock, 10) : (targetProduct?.stockQuantity ?? 0);
+    const baseThreshold = current ? parseInt(current.threshold, 10) : (targetProduct?.minStockThreshold ?? 5);
+
+    const stockVal = overrideStock !== undefined ? overrideStock : Math.max(0, isNaN(baseStock) ? 0 : baseStock);
+    const thresholdVal = Math.max(0, isNaN(baseThreshold) ? 5 : baseThreshold);
+
+    try {
+      const res = await fetch(`${MENU_API}/products/${productId}/stock`, {
+        method: 'PATCH',
+        headers: authHeaders(),
+        body: JSON.stringify({ stockQuantity: stockVal, minStockThreshold: thresholdVal }),
+      });
+      if (res.ok) {
+        const updated: Product = await res.json();
+        setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
+        setStockEdits((prev) => ({
+          ...prev,
+          [productId]: {
+            stock: String(updated.stockQuantity),
+            threshold: String(updated.minStockThreshold),
+          },
+        }));
+      } else {
+        const errBody = await res.json().catch(() => null);
+        setFeedbackError(errBody?.error || `Erreur ${res.status} : impossible de mettre à jour le stock (redémarrez restaurant-service).`);
+      }
+    } catch {
+      setFeedbackError('Impossible de joindre restaurant-service (port 8081).');
+    }
+  };
 
   const handleAddProduct = async (e: FormEvent) => {
     e.preventDefault();
@@ -424,6 +600,12 @@ export default function App() {
   };
 
   const addToCart = (product: Product) => {
+    const availableStock = product.stockQuantity ?? 0;
+    const inCartQty = cart.find((i) => i.product.id === product.id)?.quantity ?? 0;
+    if (inCartQty + 1 > availableStock) {
+      setFeedbackError(`Stock insuffisant pour "${product.name}" (${availableStock} restant(s)).`);
+      return;
+    }
     setCart((prev) => {
       const existing = prev.find((item) => item.product.id === product.id);
       if (existing) {
@@ -522,7 +704,10 @@ export default function App() {
           <div className="flex flex-wrap lg:flex-nowrap items-center justify-end gap-1.5 ml-auto">
             <nav className="flex flex-wrap lg:flex-nowrap items-center justify-end gap-1.5">
               <button
-                onClick={() => setActiveTab('orders')}
+                onClick={() => {
+                  setActiveTab('orders');
+                  setAdminMenuOpen(false);
+                }}
                 className={`px-3 py-1.5 rounded-lg text-xs xl:text-sm font-medium transition cursor-pointer whitespace-nowrap ${
                   activeTab === 'orders' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                 }`}
@@ -530,7 +715,10 @@ export default function App() {
                 Commandes & KDS
               </button>
               <button
-                onClick={() => setActiveTab('room')}
+                onClick={() => {
+                  setActiveTab('room');
+                  setAdminMenuOpen(false);
+                }}
                 className={`px-3 py-1.5 rounded-lg text-xs xl:text-sm font-medium transition cursor-pointer whitespace-nowrap ${
                   activeTab === 'room' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                 }`}
@@ -538,7 +726,10 @@ export default function App() {
                 Salle & Réservations
               </button>
               <button
-                onClick={() => setActiveTab('menu')}
+                onClick={() => {
+                  setActiveTab('menu');
+                  setAdminMenuOpen(false);
+                }}
                 className={`px-3 py-1.5 rounded-lg text-xs xl:text-sm font-medium transition cursor-pointer whitespace-nowrap ${
                   activeTab === 'menu' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                 }`}
@@ -546,26 +737,106 @@ export default function App() {
                 Carte & Menu
               </button>
               <button
-                onClick={() => setActiveTab('sales-stats')}
+                onClick={() => {
+                  setActiveTab('sales-stats');
+                  setAdminMenuOpen(false);
+                }}
                 className={`px-3 py-1.5 rounded-lg text-xs xl:text-sm font-medium transition cursor-pointer whitespace-nowrap ${
                   activeTab === 'sales-stats' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                 }`}
               >
                 Statistique des ventes
               </button>
-              {session.role === 'ADMIN' && (
-                <button
-                  onClick={() => {
-                    setActiveTab('reports');
-                    fetchAllData();
-                  }}
-                  className={`px-3 py-1.5 rounded-lg text-xs xl:text-sm font-medium transition cursor-pointer whitespace-nowrap ${
-                    activeTab === 'reports' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  Rapports & CSV
-                </button>
-              )}
+
+              {session.role === 'ADMIN' && (() => {
+                const alertCount = products.filter(
+                  (p) => p.lowStock || (p.stockQuantity ?? 0) <= (p.minStockThreshold ?? 5)
+                ).length;
+                const isGestionActive = activeTab === 'stock' || activeTab === 'accounts' || activeTab === 'reports';
+
+                return (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setAdminMenuOpen((prev) => !prev)}
+                      className={`px-3 py-1.5 rounded-lg text-xs xl:text-sm font-medium transition cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                        isGestionActive ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      <span>Gestion</span>
+                      {alertCount > 0 && (
+                        <span className="px-1.5 py-0.2 rounded-full text-[11px] font-bold bg-amber-500 text-slate-950">
+                          {alertCount}
+                        </span>
+                      )}
+                      <span className="text-[10px] opacity-80">{adminMenuOpen ? '▲' : '▼'}</span>
+                    </button>
+
+                    {adminMenuOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-10"
+                          onClick={() => setAdminMenuOpen(false)}
+                        />
+                        <div className="absolute right-0 mt-2 w-56 rounded-xl bg-slate-800 border border-slate-700 shadow-xl py-1.5 z-20">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('stock');
+                              setAdminMenuOpen(false);
+                              fetchAllData();
+                            }}
+                            className={`w-full text-left px-4 py-2.5 text-xs xl:text-sm flex items-center justify-between transition cursor-pointer ${
+                              activeTab === 'stock'
+                                ? 'bg-emerald-600 text-white font-semibold'
+                                : 'text-slate-200 hover:bg-slate-700'
+                            }`}
+                          >
+                            <span>Gestion des stocks</span>
+                            {alertCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500 text-slate-950">
+                                {alertCount}
+                              </span>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('accounts');
+                              setAdminMenuOpen(false);
+                              fetchAllData();
+                            }}
+                            className={`w-full text-left px-4 py-2.5 text-xs xl:text-sm transition cursor-pointer ${
+                              activeTab === 'accounts'
+                                ? 'bg-emerald-600 text-white font-semibold'
+                                : 'text-slate-200 hover:bg-slate-700'
+                            }`}
+                          >
+                            Comptes
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('reports');
+                              setAdminMenuOpen(false);
+                              fetchAllData();
+                            }}
+                            className={`w-full text-left px-4 py-2.5 text-xs xl:text-sm transition cursor-pointer ${
+                              activeTab === 'reports'
+                                ? 'bg-emerald-600 text-white font-semibold'
+                                : 'text-slate-200 hover:bg-slate-700'
+                            }`}
+                          >
+                            Rapports & CSV
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
             </nav>
 
             <button
@@ -577,6 +848,38 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {session.role === 'ADMIN' && (() => {
+        const lowStockProducts = products.filter(
+          (p) => p.lowStock || (p.stockQuantity ?? 0) <= (p.minStockThreshold ?? 5)
+        );
+        if (lowStockProducts.length === 0) return null;
+        return (
+          <div className="max-w-7xl mx-auto px-6 pt-4">
+            <div className="bg-amber-50 border border-amber-300 text-amber-950 px-4 py-3 rounded-xl text-sm flex flex-wrap justify-between items-center gap-3 shadow-xs">
+              <div className="space-y-0.5">
+                <p className="font-bold text-amber-900">
+                  Alerte stock ({lowStockProducts.length} produit{lowStockProducts.length > 1 ? 's' : ''} au seuil minimal ou épuisé)
+                </p>
+                <p className="text-xs text-amber-800">
+                  {lowStockProducts
+                    .map((p) => `${p.name} (${p.stockQuantity} restant / seuil ${p.minStockThreshold})`)
+                    .join(' • ')}
+                </p>
+              </div>
+              {activeTab !== 'stock' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('stock')}
+                  className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-amber-600 text-white hover:bg-amber-700 cursor-pointer whitespace-nowrap"
+                >
+                  Gérer les stocks
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {feedbackError && (
         <div className="max-w-7xl mx-auto px-6 pt-4">
@@ -1520,6 +1823,229 @@ export default function App() {
         </main>
       )}
 
+      {activeTab === 'stock' && session.role === 'ADMIN' && (() => {
+        const lowProducts = products.filter(
+          (p) => p.lowStock || (p.stockQuantity ?? 0) <= (p.minStockThreshold ?? 5)
+        );
+        const outOfStockCount = products.filter((p) => (p.stockQuantity ?? 0) === 0).length;
+        const totalUnits = products.reduce((sum, p) => sum + (p.stockQuantity ?? 0), 0);
+
+        return (
+          <main className="max-w-7xl mx-auto p-6 space-y-6">
+            <div className="flex flex-wrap justify-between items-center gap-3">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900">Gestion des stocks & Alertes</h2>
+                <p className="text-xs text-slate-500">
+                  Déduction automatique à chaque commande validée • Alerte dès qu'un produit atteint son seuil minimal.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={fetchAllData}
+                className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 cursor-pointer"
+              >
+                Actualiser les stocks
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+                <p className="text-xs uppercase font-semibold text-slate-500">Références carte</p>
+                <p className="text-2xl font-bold text-slate-900 mt-1">{products.length}</p>
+              </div>
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+                <p className="text-xs uppercase font-semibold text-slate-500">Unités totales en stock</p>
+                <p className="text-2xl font-bold text-emerald-700 mt-1">{totalUnits}</p>
+              </div>
+              <div className="bg-amber-50 p-4 rounded-xl border border-amber-200 shadow-xs">
+                <p className="text-xs uppercase font-semibold text-amber-800">Sous le seuil minimal</p>
+                <p className="text-2xl font-bold text-amber-900 mt-1">{lowProducts.length}</p>
+              </div>
+              <div className="bg-rose-50 p-4 rounded-xl border border-rose-200 shadow-xs">
+                <p className="text-xs uppercase font-semibold text-rose-800">En rupture (0 unité)</p>
+                <p className="text-2xl font-bold text-rose-900 mt-1">{outOfStockCount}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+              <section className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 h-fit">
+                <h3 className="text-base font-semibold mb-4">Ajouter un produit en stock</h3>
+                <form onSubmit={handleAddProductWithStock} className="space-y-3.5">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nom du produit"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <select
+                    value={categoryId}
+                    onChange={(e) => setCategoryId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      type="number"
+                      step="0.01"
+                      required
+                      placeholder="Prix HTVA (€)"
+                      value={priceExclVat}
+                      onChange={(e) => setPriceExclVat(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                    <select
+                      value={vatRate}
+                      onChange={(e) => setVatRate(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="12.00">12% (Nourriture)</option>
+                      <option value="21.00">21% (Boissons)</option>
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Quantité en stock</label>
+                      <input
+                        type="number"
+                        min={0}
+                        required
+                        value={initialStockQty}
+                        onChange={(e) => setInitialStockQty(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Seuil minimal alerte</label>
+                      <input
+                        type="number"
+                        min={0}
+                        required
+                        value={initialMinThreshold}
+                        onChange={(e) => setInitialMinThreshold(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 rounded-lg text-sm cursor-pointer"
+                  >
+                    Ajouter au stock
+                  </button>
+                </form>
+              </section>
+
+              <section className="lg:col-span-2 bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                <div className="bg-slate-100 px-5 py-3.5 border-b border-slate-200 font-semibold text-sm">
+                  Inventaire en temps réel ({products.length} produits)
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
+                        <th className="py-3 px-4">Produit</th>
+                        <th className="py-3 px-4">État</th>
+                        <th className="py-3 px-4 text-right">Stock actuel</th>
+                        <th className="py-3 px-4 text-right">Seuil alerte</th>
+                        <th className="py-3 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {products.map((p) => {
+                        const edit = stockEdits[p.id] || {
+                          stock: String(p.stockQuantity ?? 0),
+                          threshold: String(p.minStockThreshold ?? 5),
+                        };
+                        const qty = p.stockQuantity ?? 0;
+                        const threshold = p.minStockThreshold ?? 5;
+                        const isLow = qty <= threshold;
+
+                        return (
+                          <tr key={p.id} className={isLow ? 'bg-amber-50/50' : 'hover:bg-slate-50'}>
+                            <td className="py-3 px-4">
+                              <div className="font-semibold text-slate-900">{p.name}</div>
+                              <div className="text-xs text-slate-500">{p.categoryName}</div>
+                            </td>
+                            <td className="py-3 px-4">
+                              {qty === 0 ? (
+                                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800">
+                                  Rupture
+                                </span>
+                              ) : isLow ? (
+                                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                                  Alerte seuil
+                                </span>
+                              ) : (
+                                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                                  OK
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <input
+                                type="number"
+                                min={0}
+                                value={edit.stock}
+                                onChange={(e) =>
+                                  setStockEdits((prev) => ({
+                                    ...prev,
+                                    [p.id]: { ...edit, stock: e.target.value },
+                                  }))
+                                }
+                                className="w-20 rounded border border-slate-300 px-2 py-1 text-right font-semibold"
+                              />
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <input
+                                type="number"
+                                min={0}
+                                value={edit.threshold}
+                                onChange={(e) =>
+                                  setStockEdits((prev) => ({
+                                    ...prev,
+                                    [p.id]: { ...edit, threshold: e.target.value },
+                                  }))
+                                }
+                                className="w-20 rounded border border-slate-300 px-2 py-1 text-right font-semibold"
+                              />
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSaveProductStock(p.id, (parseInt(edit.stock, 10) || 0) + 10)
+                                  }
+                                  className="text-xs px-2 py-1 rounded bg-emerald-100 text-emerald-800 hover:bg-emerald-200 font-semibold cursor-pointer"
+                                >
+                                  +10
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveProductStock(p.id)}
+                                  className="text-xs px-2.5 py-1 rounded bg-slate-900 text-white hover:bg-slate-800 font-semibold cursor-pointer"
+                                >
+                                  Sauver
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          </main>
+        );
+      })()}
+
       {activeTab === 'sales-stats' && (
         <main className="max-w-6xl mx-auto p-6 space-y-6">
           <div className="flex flex-wrap justify-between items-center gap-3">
@@ -1711,6 +2237,166 @@ export default function App() {
         </main>
       )}
 
+            {activeTab === 'accounts' && session.role === 'ADMIN' && (
+        <main className="max-w-7xl mx-auto p-6 space-y-6">
+          <div className="flex flex-wrap justify-between items-center gap-3">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900">Gestion des comptes & Droits d'accès (RBAC)</h2>
+              <p className="text-xs text-slate-500">
+                Créez les accès du personnel Horeca, attribuez les rôles (Gérant, Salle, Cuisine) ou révoquez un compte.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={fetchAllData}
+              className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 cursor-pointer"
+            >
+              Actualiser la liste
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <section className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 h-fit">
+              <h3 className="text-base font-semibold mb-4">Créer un nouveau compte</h3>
+              <form onSubmit={handleCreateUserAccount} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Nom & Fonction</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex: Claire Dupont (Serveuse)"
+                    value={newUserFullName}
+                    onChange={(e) => setNewUserFullName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Adresse email</label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="claire@restomanager.be"
+                    value={newUserEmail}
+                    onChange={(e) => setNewUserEmail(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Mot de passe initial (min. 6 car.)</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    placeholder="••••••••"
+                    value={newUserPassword}
+                    onChange={(e) => setNewUserPassword(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Rôle & Permissions</label>
+                  <select
+                    value={newUserRole}
+                    onChange={(e) => setNewUserRole(e.target.value as 'ADMIN' | 'WAITER' | 'KITCHEN')}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="WAITER">WAITER — Salle, Commandes & Réservations</option>
+                    <option value="KITCHEN">KITCHEN — Écran Cuisine (KDS) & Ruptures</option>
+                    <option value="ADMIN">ADMIN — Accès complet (Stocks, Comptes, Finances)</option>
+                  </select>
+                </div>
+                <button
+                  type="submit"
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 rounded-lg text-sm cursor-pointer"
+                >
+                  Créer le compte
+                </button>
+              </form>
+            </section>
+
+            <section className="lg:col-span-2 bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+              <div className="bg-slate-100 px-5 py-3.5 border-b border-slate-200 font-semibold text-sm">
+                Comptes actifs ({users.length})
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
+                      <th className="py-3 px-4">Utilisateur</th>
+                      <th className="py-3 px-4">Droits (Rôle)</th>
+                      <th className="py-3 px-4">Nouveau mot de passe</th>
+                      <th className="py-3 px-4 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {users.map((u) => {
+                      const isSelf = u.email.toLowerCase() === session.email.toLowerCase();
+                      return (
+                        <tr key={u.id} className="hover:bg-slate-50">
+                          <td className="py-3 px-4">
+                            <div className="font-semibold text-slate-900 flex items-center gap-2">
+                              <span>{u.fullName}</span>
+                              {isSelf && (
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                  Vous
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-500">{u.email}</div>
+                          </td>
+                          <td className="py-3 px-4">
+                            <select
+                              value={u.role}
+                              onChange={(e) =>
+                                handleUpdateUserRole(u.id, e.target.value as 'ADMIN' | 'WAITER' | 'KITCHEN')
+                              }
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                            >
+                              <option value="ADMIN">ADMIN (Gérant)</option>
+                              <option value="WAITER">WAITER (Salle)</option>
+                              <option value="KITCHEN">KITCHEN (Cuisine)</option>
+                            </select>
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="password"
+                                placeholder="Min. 6 car."
+                                value={passwordDrafts[u.id] || ''}
+                                onChange={(e) =>
+                                  setPasswordDrafts((prev) => ({ ...prev, [u.id]: e.target.value }))
+                                }
+                                className="w-28 rounded border border-slate-300 px-2 py-1 text-xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleResetUserPassword(u.id)}
+                                className="text-xs px-2 py-1 rounded bg-slate-800 text-white hover:bg-slate-700 cursor-pointer"
+                              >
+                                OK
+                              </button>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              disabled={isSelf}
+                              onClick={() => handleDeleteUserAccount(u)}
+                              className="text-xs px-2.5 py-1 rounded bg-rose-100 text-rose-800 hover:bg-rose-200 disabled:opacity-40 disabled:cursor-not-allowed font-semibold cursor-pointer"
+                            >
+                              Supprimer
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </main>
+      )}
       {activeTab === 'reports' && session.role === 'ADMIN' && (
         <main className="max-w-5xl mx-auto p-6 space-y-6">
           <div className="flex flex-wrap justify-between items-center gap-4">

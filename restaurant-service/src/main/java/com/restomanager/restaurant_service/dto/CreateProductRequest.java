@@ -9,5 +9,7 @@ public record CreateProductRequest(
     String description,
     @NotNull @DecimalMin("0.01") BigDecimal priceExclVat,
     @NotNull @DecimalMin("0.00") BigDecimal vatRate,
-    @NotNull UUID categoryId
+    @NotNull UUID categoryId,
+    @Min(0) Integer stockQuantity,
+    @Min(0) Integer minStockThreshold
 ) {}

@@ -7,6 +7,7 @@ import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Component
@@ -19,7 +20,9 @@ public class RestaurantServiceClient {
             String name,
             BigDecimal priceExclVat,
             BigDecimal vatRate,
-            Boolean isAvailable
+            Boolean isAvailable,
+            Integer stockQuantity,
+            Integer minStockThreshold
     ) {}
 
     public record RemoteTable(
@@ -42,5 +45,13 @@ public class RestaurantServiceClient {
                 .uri("/api/room/tables")
                 .retrieve()
                 .body(new ParameterizedTypeReference<>() {});
+    }
+
+    public void adjustProductStock(UUID productId, int delta) {
+        restaurantRestClient.post()
+                .uri("/api/menu/products/{id}/stock/adjust", productId)
+                .body(Map.of("delta", delta))
+                .retrieve()
+                .toBodilessEntity();
     }
 }

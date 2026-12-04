@@ -11,6 +11,9 @@ public record ProductResponse(
     BigDecimal vatRate,
     BigDecimal priceInclVat,
     Boolean isAvailable,
+    Integer stockQuantity,
+    Integer minStockThreshold,
+    Boolean lowStock,
     UUID categoryId,
     String categoryName
 ) {}

@@ -37,4 +37,14 @@ public class MenuController {
     public ProductResponse toggleAvailability(@PathVariable UUID id) {
         return menuService.toggleAvailability(id);
     }
+
+    @PatchMapping("/products/{id}/stock")
+    public ProductResponse updateStock(@PathVariable UUID id, @Valid @RequestBody UpdateStockRequest request) {
+        return menuService.updateStock(id, request);
+    }
+
+    @PostMapping("/products/{id}/stock/adjust")
+    public ProductResponse adjustStock(@PathVariable UUID id, @Valid @RequestBody StockAdjustmentRequest request) {
+        return menuService.adjustStock(id, request.delta());
+    }
 }

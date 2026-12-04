@@ -28,6 +28,14 @@ public class Product {
     @Column(name = "is_available", nullable = false)
     private Boolean isAvailable;
 
+    @Builder.Default
+    @Column(name = "stock_quantity", nullable = false)
+    private Integer stockQuantity = 50;
+
+    @Builder.Default
+    @Column(name = "min_stock_threshold", nullable = false)
+    private Integer minStockThreshold = 5;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "category_id", nullable = false)
     private Category category;

@@ -64,6 +64,10 @@ public class OrderService {
             if (!Boolean.TRUE.equals(prod.isAvailable())) {
                 throw new IllegalStateException("Le produit '" + prod.name() + "' est actuellement épuisé");
             }
+            int availableStock = prod.stockQuantity() != null ? prod.stockQuantity() : 0;
+            if (availableStock < itemReq.quantity()) {
+                throw new IllegalStateException("Stock insuffisant pour '" + prod.name() + "' (restant : " + availableStock + ")");
+            }
 
             BigDecimal qty = BigDecimal.valueOf(itemReq.quantity());
             BigDecimal lineExcl = prod.priceExclVat().multiply(qty);
@@ -90,18 +94,32 @@ public class OrderService {
         BigDecimal finalInclVat = totalInclVat.subtract(discount).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
         order.setTotalInclVat(finalInclVat);
 
-        return toResponse(orderRepository.save(order));
+        Order savedOrder = orderRepository.save(order);
+
+        for (OrderItem item : savedOrder.getItems()) {
+            restaurantClient.adjustProductStock(item.getProductId(), -item.getQuantity());
+        }
+
+        return toResponse(savedOrder);
     }
 
     @Transactional
     public OrderResponse updateOrderStatus(UUID orderId, OrderStatus newStatus) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Commande introuvable"));
+        OrderStatus previousStatus = order.getStatus();
         order.setStatus(newStatus);
         if (newStatus == OrderStatus.PAID || newStatus == OrderStatus.CANCELLED) {
             order.setClosedAt(LocalDateTime.now());
         }
-        return toResponse(orderRepository.save(order));
+        Order saved = orderRepository.save(order);
+
+        if (newStatus == OrderStatus.CANCELLED && previousStatus != OrderStatus.CANCELLED) {
+            for (OrderItem item : saved.getItems()) {
+                restaurantClient.adjustProductStock(item.getProductId(), item.getQuantity());
+            }
+        }
+        return toResponse(saved);
     }
 
     private OrderResponse toResponse(Order o) {

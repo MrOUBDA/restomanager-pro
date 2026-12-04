@@ -35,12 +35,17 @@ public class MenuService {
         Category category = categoryRepository.findById(request.categoryId())
                 .orElseThrow(() -> new IllegalArgumentException("Catégorie introuvable"));
 
+        int initialStock = request.stockQuantity() != null ? request.stockQuantity() : 50;
+        int minThreshold = request.minStockThreshold() != null ? request.minStockThreshold() : 5;
+
         Product product = Product.builder()
                 .name(request.name())
                 .description(request.description())
                 .priceExclVat(request.priceExclVat())
                 .vatRate(request.vatRate())
-                .isAvailable(true)
+                .isAvailable(initialStock > 0)
+                .stockQuantity(initialStock)
+                .minStockThreshold(minThreshold)
                 .category(category)
                 .build();
 
@@ -51,7 +56,34 @@ public class MenuService {
     public ProductResponse toggleAvailability(UUID productId) {
         Product product = productRepository.findById(productId)
                 .orElseThrow(() -> new IllegalArgumentException("Produit introuvable"));
-        product.setIsAvailable(!product.getIsAvailable());
+        boolean nextState = !product.getIsAvailable();
+        if (nextState && product.getStockQuantity() <= 0) {
+            throw new IllegalStateException("Impossible de remettre en vente un produit dont le stock est à 0.");
+        }
+        product.setIsAvailable(nextState);
+        return toResponse(productRepository.save(product));
+    }
+
+    @Transactional
+    public ProductResponse updateStock(UUID productId, UpdateStockRequest request) {
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new IllegalArgumentException("Produit introuvable"));
+        product.setStockQuantity(request.stockQuantity());
+        product.setMinStockThreshold(request.minStockThreshold());
+        product.setIsAvailable(request.stockQuantity() > 0);
+        return toResponse(productRepository.save(product));
+    }
+
+    @Transactional
+    public ProductResponse adjustStock(UUID productId, int delta) {
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new IllegalArgumentException("Produit introuvable"));
+        int updatedStock = product.getStockQuantity() + delta;
+        if (updatedStock < 0) {
+            throw new IllegalStateException("Stock insuffisant pour '" + product.getName() + "' (disponible : " + product.getStockQuantity() + ")");
+        }
+        product.setStockQuantity(updatedStock);
+        product.setIsAvailable(updatedStock > 0);
         return toResponse(productRepository.save(product));
     }
 
@@ -60,6 +92,9 @@ public class MenuService {
                 p.getVatRate().divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP)
         );
         BigDecimal priceInclVat = p.getPriceExclVat().multiply(vatMultiplier).setScale(2, RoundingMode.HALF_UP);
+        int stock = p.getStockQuantity() != null ? p.getStockQuantity() : 0;
+        int threshold = p.getMinStockThreshold() != null ? p.getMinStockThreshold() : 5;
+        boolean lowStock = stock <= threshold;
 
         return new ProductResponse(
                 p.getId(),
@@ -69,6 +104,9 @@ public class MenuService {
                 p.getVatRate(),
                 priceInclVat,
                 p.getIsAvailable(),
+                stock,
+                threshold,
+                lowStock,
                 p.getCategory().getId(),
                 p.getCategory().getName()
         );
