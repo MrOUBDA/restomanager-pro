@@ -98,12 +98,14 @@ interface SalesReport {
   vatBreakdownByRate: Record<string, number>;
 }
 
-const AUTH_API = 'http://localhost:8081/api/auth';
-const USERS_API = 'http://localhost:8081/api/users';
-const MENU_API = 'http://localhost:8081/api/menu';
-const ROOM_API = 'http://localhost:8081/api/room';
-const ORDER_API = 'http://localhost:8082/api/orders';
-const REPORT_API = 'http://localhost:8082/api/reports';
+const RESTO_BASE = import.meta.env.VITE_RESTAURANT_API_URL || 'http://localhost:8081';
+const ORDER_BASE = import.meta.env.VITE_ORDER_API_URL || 'http://localhost:8082';
+const AUTH_API = `${RESTO_BASE}/api/auth`;
+const USERS_API = `${RESTO_BASE}/api/users`;
+const MENU_API = `${RESTO_BASE}/api/menu`;
+const ROOM_API = `${RESTO_BASE}/api/room`;
+const ORDER_API = `${ORDER_BASE}/api/orders`;
+const REPORT_API = `${ORDER_BASE}/api/reports`;
 
 export default function App() {
   const [session, setSession] = useState<AuthSession | null>(() => {
