@@ -1,4 +1,4 @@
-package com.restomanager.order_service.config;
+﻿package com.restomanager.order_service.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -19,7 +19,8 @@ public class WebConfig implements WebMvcConfigurer {
     @Bean
     public RestClient restaurantRestClient() {
         return RestClient.builder()
-                .baseUrl("http://localhost:8081")
+                .baseUrl(System.getenv().getOrDefault("RESTAURANT_SERVICE_URL", "http://localhost:8081"))
                 .build();
     }
 }
+
