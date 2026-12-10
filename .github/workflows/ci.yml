@@ -51,6 +51,10 @@ jobs:
 
       - name: Run Maven tests
         working-directory: ./${{ matrix.service }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+
         run: chmod +x mvnw && ./mvnw test
 
   frontend-build:
